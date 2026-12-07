@@ -25,14 +25,26 @@
         { max: 20000, coef: 0.38 },
         { max: Infinity, coef: 0.30 }
       ],
-      toilet: { price: 180, label: '卫生间通风器/排气扇（含止回阀）' }
+      // 2026-12-03 改：排气扇按风量档价 + 相邻档线性插值
+      toilet: {
+        label: '卫生间通风器/排气扇（含止回阀）',
+        tiers: [
+          { max: 100, price: 125 },
+          { max: 200, price: 185 },
+          { max: 300, price: 277 },
+          { max: 400, price: 341 },
+          { max: 500, price: 403 }
+        ],
+        lowK: 1.25,        // V<100：P = 1.25×V
+        highK: { base: 0.806, drop: 0.056, floor: 0.75, span: 500 },  // V>500：P = V×k，k 递减至 0.75
+        fallback: { vol: 300, price: 277 }
+      }
     },
 
     /* ---------- 新风机组 PAU ---------- */
     pau: {
       brand: '麦克维尔/顿汉布什/约克（合资）',
       table: [
-        { max: 2000, coef: 4.2 },
         { max: 5000, coef: 3.5 },
         { max: 10000, coef: 3.0 },
         { max: 15000, coef: 2.8 },
@@ -64,18 +76,21 @@
     /* ---------- 风机盘管：按型号一口价 ---------- */
     fcu: {
       brand: '开利/约克/麦克维尔（合资）',
+      // 2026-12-03 改：型号号 = 风量/10，档价按下表，两档间线性插值
       table: [
-        { type: 'FP-34', price: 850 },
-        { type: 'FP-51', price: 980 },
-        { type: 'FP-68', price: 1150 },
-        { type: 'FP-85', price: 1350 },
-        { type: 'FP-102', price: 1580 },
-        { type: 'FP-136', price: 1850 },
-        { type: 'FP-170', price: 2200 },
-        { type: 'FP-204', price: 2650 },
-        { type: 'FP-238', price: 3100 }
+        { type: 'FP-34', vol: 340, price: 883 },
+        { type: 'FP-51', vol: 510, price: 1006 },
+        { type: 'FP-68', vol: 680, price: 1062 },
+        { type: 'FP-85', vol: 850, price: 1132 },
+        { type: 'FP-102', vol: 1020, price: 1222 },
+        { type: 'FP-136', vol: 1360, price: 1620 },
+        { type: 'FP-170', vol: 1700, price: 1955 },
+        { type: 'FP-204', vol: 2040, price: 2285 }
       ],
-      fallback: { price: 1350, type: 'FP-85' }
+      maxVol: 2040,
+      highK: { start: 1.12, drop: 0.12, span: 3960, floor: 1.00 },  // V>2040：P = V×k，V≥6000 时 k=1.00
+      perKw: 124.13, kwBase: 521.24,                                 // 无风量有冷量：P = 124.13×Q + 521.24
+      fallback: { price: 1132, type: 'FP-85' }
     },
 
     /* ---------- 油烟净化机组 ---------- */
@@ -98,6 +113,14 @@
     vent: {
       brand: '德州亚太/靖江华靖/上海惠尔（国产中高档）',
       factor: 0.5,
+      /* 2026-12-03 改：以下三类按新口径直接计价，不再走 (面积×coef+base)×0.5
+       *   百叶类  P = 面积㎡ × 元/㎡
+       *   散流器  P = 周长m × 150
+       *   喷口    P = 直径m × 620
+       */
+      perM2: { louver1: 430, rain: 480, hinge: 520 },
+      perM: { diffuserSq: 150, diffuserRd: 150 },
+      perDia: { spout: 620 },
       coef: {
         louver1: { coef: 660, base: 66, label: '单层百叶风口' },
         louver2: { coef: 720, base: 72, label: '双层百叶风口' },
@@ -124,6 +147,17 @@
     valve: {
       brand: '德州亚太/靖江华靖/上海惠尔（国产中高档）',
       factor: 0.5,
+      /* 2026-12-03 改：以下类型按「周长m × 元/m」计价，不再走 (面积×coef+base)×0.5
+       *   电动（含"电动/电控"）：周长 × 元/m + 650 元执行机构
+       *   其余电动阀：周长 × 200 + 520 元
+       */
+      perM: {
+        fire70: 350, fire280: 350, multileaf: 330, multileafE: 330, tee: 330,
+        sealed: 520, butterfly: 250, butterflyE: 250, check: 240
+      },
+      perMMin: { fire70: 120, fire280: 120 },
+      addE: 650,
+      otherE: { perM: 200, add: 520 },
       fire70: [
         { max: 0.5, coef: 1480, base: 220 },
         { max: 1, coef: 1418, base: 260 },
@@ -203,13 +237,23 @@
 
     /* 补齐原无参考价的设备（统一按风量/参数线性计价，保证同类单调） */
     vav: { brand: '妥思/皇家/开思拓（合资·国产中高档）', perVol: 2.2, minPrice: 1800, fallback: 2200 },
+    // 电热空气幕（030701003 归空调器，不归风机）：裸机市场价档 1500/2859 元/台，按风量插值
+    airCurtain: {
+      brand: '西奥多/格兰仕/正野（国产中高档）',
+      tiers: [
+        { vol: 1500, price: 1500 },
+        { vol: 3000, price: 2859 }
+      ],
+      highK: { base: 0.953, drop: 0.073, span: 3000, floor: 0.880 },
+      fallback: { vol: 1500, price: 1500 }
+    },
     dehum: { brand: '杭州井泉/上海新晃/盾安（国产中高档）', perKg: 1500, perVol: 2.6, fallback: 6000 },
     filterAbs: { brand: '上海中泰/浙江金盾/江苏华信（人防3C认证）', perVol: 6.0, fallback: 6000 },
     heater: { brand: '江苏华信/德州亚太/靖江华靖（国产中高档）', perVol: 1.0, fallback: 8000 },
     dedust: { brand: '科蓝/鑫鹏/绿岛（国产中高档）', perVol: 5.0, fallback: 15000 },
     vrf: { brand: '格力/美的/海尔（国产中高档）', perHp: 3500, perKw: 900, fallback: 25000 },
-    // 静压箱：普通静压箱按展开面积 480 元/㎡；消声静压箱含消声棉/穿孔板，按 760 元/㎡
-    plenum: { brand: '德州亚太/靖江华靖/上海惠尔（国产中高档）', coef: 480, silencerCoef: 760, factor: 0.5 },
+    // 静压箱：普通静压箱主材 = 展开面积 × 480 × 0.5；消声静压箱主材 = 展开面积 × 212.40（最终单价）
+    plenum: { brand: '德州亚太/靖江华靖/上海惠尔（国产中高档）', coef: 480, silencerPerM2: 212.40, factor: 0.5 },
 
     /* ---------- 其他材质风管：合理市场价（含税，按展开面积元/㎡） ----------
      * 口径：非镀锌钢板风管无天津市月度信息价，按市场参考价计入；
@@ -271,7 +315,7 @@
     heatpump: {
       brands: [
         { key: 'gree', name: '格力（珠海格力）', coef: 1.00 },
-        { key: 'midea', name: '美的（美的楼宇）', coef: 0.96 },
+        { key: 'midea', name: '美的（美的楼宇）', coef: 0.94 },
         { key: 'tsinghua', name: '清华同方', coef: 0.94 }
       ],
       tiers: [ // 热泵冷（热）水机组，按制冷量 kW 分档
